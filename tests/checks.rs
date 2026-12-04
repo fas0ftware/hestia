@@ -81,6 +81,40 @@ fn disks_skip_loops_tmpfs_and_bind_mounts() {
 }
 
 #[test]
+fn expected_mounts_missing_read_only_and_present() {
+    let d = machine();
+    let r = d.path();
+    let none = checks::expected_mounts(&sys(r), &Limits::default());
+    assert!(none.is_none(), "nothing listed, no check");
+    put(r, "proc/mounts", "/dev/nvme0n1p2 / ext4 rw 0 0\n/dev/sda1 /media/my\\040disk ntfs3 rw,nosuid 0 0\n\
+         /dev/sdb1 /mnt/backup ext4 ro,relatime 0 0\n");
+    let lim = Limits { mounts: vec!["/media/my disk/".into()], ..Limits::default() };
+    let c = checks::expected_mounts(&sys(r), &lim).unwrap();
+    assert_eq!((c.status, c.summary.as_str()), (Status::Ok, "1 expected mount(s) present"));
+    assert_eq!(c.details, vec!["/media/my disk: mounted"]);
+    let lim = Limits { mounts: vec!["/media/my disk".into(), "/mnt/backup".into(), "/run/media/me/Z\x1b[31m".into()], ..Limits::default() };
+    let c = checks::expected_mounts(&sys(r), &lim).unwrap();
+    assert_eq!(c.status, Status::Bad, "{c:?}");
+    assert_eq!(c.details[1], "/mnt/backup: mounted read-only");
+    assert_eq!(c.details[2], "/run/media/me/Z?[31m: not mounted");
+    assert!(c.summary.starts_with("/mnt/backup: mounted read-only; /run/media/me/Z?[31m: not mounted"), "{}", c.summary);
+    // a later mount over the same point is the one in use
+    put(r, "proc/mounts", "/dev/sdb1 /mnt/backup ext4 ro 0 0\n/dev/sdb1 /mnt/backup ext4 rw 0 0\n");
+    let lim = Limits { mounts: vec!["/mnt/backup".into()], ..Limits::default() };
+    assert_eq!(checks::expected_mounts(&sys(r), &lim).unwrap().status, Status::Ok);
+    // the check sits right after disk space in the full list
+    let ids: Vec<String> = checks::all(&sys(r), &lim).into_iter().map(|c| c.id).take(2).collect();
+    assert_eq!(ids, ["disks", "mounts"]);
+}
+
+#[test]
+fn mounts_from_env_value() {
+    assert_eq!(cli::mounts_from("").unwrap(), Vec::<String>::new());
+    assert_eq!(cli::mounts_from(" /a : /b/c ::").unwrap(), vec!["/a", "/b/c"]);
+    assert!(cli::mounts_from("/a:relative").is_err());
+}
+
+#[test]
 fn disk_errors_and_hostile_model_names() {
     let d = machine();
     let c = checks::disk_errors(&sys(d.path()));

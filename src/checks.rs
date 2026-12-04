@@ -66,6 +66,7 @@ pub struct Limits {
     pub mem_warn: f64, // percent of memory still available
     pub mem_bad: f64,
     pub load_warn: f64, // 15-minute load per CPU
+    pub mounts: Vec<String>, // mount points that must be there (an external data drive)
 }
 
 impl Default for Limits {
@@ -80,6 +81,7 @@ impl Default for Limits {
             mem_warn: 10.0,
             mem_bad: 5.0,
             load_warn: 1.5,
+            mounts: vec![],
         }
     }
 }
@@ -252,6 +254,46 @@ pub fn disk_errors(sys: &Sys) -> Check {
                    format!("{} disk(s) reported I/O errors since boot: check the cable, then the disk's health (smartctl -a)", details.len()))
             .with(details)
     }
+}
+
+/// Mount points the user listed (HESTIA_MOUNTS) must be mounted, and writable.
+/// A drive that was not unplugged safely can come back "dirty" and stay unmounted:
+/// everything that lives on it stops quietly, so this is Bad, not Warn. None: nothing listed.
+pub fn expected_mounts(sys: &Sys, lim: &Limits) -> Option<Check> {
+    if lim.mounts.is_empty() {
+        return None;
+    }
+    let Some(text) = sys.read(sys.path("/proc/mounts")) else {
+        return Some(Check::new("mounts", "Mounts", Status::Unknown, "cannot read /proc/mounts"));
+    };
+    let mounted: Vec<(String, bool)> = text
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 4).then(|| (octal_unescape(f[1]), f[3].split(',').any(|o| o == "ro")))
+        })
+        .collect();
+    let (mut worst, mut details) = (Status::Ok, vec![]);
+    for want in &lim.mounts {
+        let want = if want.len() > 1 { want.trim_end_matches('/') } else { want.as_str() };
+        let name = clean(want, 80);
+        // the last line wins: a later mount over the same point hides the earlier one
+        let (st, text) = match mounted.iter().rev().find(|(m, _)| m == want) {
+            None => (Status::Bad, format!("{name}: not mounted")),
+            Some((_, true)) => (Status::Warn, format!("{name}: mounted read-only")),
+            Some(_) => (Status::Ok, format!("{name}: mounted")),
+        };
+        worst = worst.max(st);
+        details.push(text);
+    }
+    let summary = match worst {
+        Status::Ok => format!("{} expected mount(s) present", details.len()),
+        _ => {
+            let bad: Vec<&str> = details.iter().filter(|d| !d.ends_with(": mounted")).map(|d| d.as_str()).collect();
+            format!("{}: if a drive will not mount, it may need a filesystem check", bad.join("; "))
+        }
+    };
+    Some(Check::new("mounts", "Mounts", worst, summary).with(details))
 }
 
 pub fn temperatures(sys: &Sys, lim: &Limits) -> Check {
@@ -462,7 +504,9 @@ pub fn reboot(sys: &Sys) -> Check {
 }
 
 pub fn all(sys: &Sys, lim: &Limits) -> Vec<Check> {
-    let mut out = vec![disks(sys, lim), disk_errors(sys), temperatures(sys, lim)];
+    let mut out = vec![disks(sys, lim)];
+    out.extend(expected_mounts(sys, lim));
+    out.extend([disk_errors(sys), temperatures(sys, lim)]);
     out.extend(battery(sys, lim));
     out.extend([memory(sys, lim), load(sys, lim), failed_units(sys), reboot(sys)]);
     out

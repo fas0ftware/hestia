@@ -20,7 +20,8 @@ usage:
   -q, --quiet    print nothing (for timers)
 
 thresholds (environment): HESTIA_DISK_WARN=85 HESTIA_DISK_BAD=95 HESTIA_TEMP_WARN=85 HESTIA_TEMP_BAD=95
-  HESTIA_WEAR_WARN=30 HESTIA_WEAR_BAD=50 HESTIA_MEM_WARN=10 HESTIA_MEM_BAD=5 HESTIA_LOAD_WARN=1.5";
+  HESTIA_WEAR_WARN=30 HESTIA_WEAR_BAD=50 HESTIA_MEM_WARN=10 HESTIA_MEM_BAD=5 HESTIA_LOAD_WARN=1.5
+  HESTIA_MOUNTS=/run/media/me/Data  mount points that must be there (':'-separated)";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
@@ -82,7 +83,17 @@ pub fn limits_from_env() -> Result<Limits, String> {
         mem_warn: env_num("HESTIA_MEM_WARN", d.mem_warn)?,
         mem_bad: env_num("HESTIA_MEM_BAD", d.mem_bad)?,
         load_warn: env_num("HESTIA_LOAD_WARN", d.load_warn)?,
+        mounts: mounts_from(&std::env::var("HESTIA_MOUNTS").unwrap_or_default())?,
     })
+}
+
+/// HESTIA_MOUNTS: absolute mount points separated by ':' (like PATH).
+pub fn mounts_from(v: &str) -> Result<Vec<String>, String> {
+    let list: Vec<String> = v.split(':').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect();
+    if list.iter().any(|p| !p.starts_with('/') || p.len() > 200) {
+        return Err("HESTIA_MOUNTS must be absolute paths separated by ':'".into());
+    }
+    Ok(list)
 }
 
 pub fn state_dir() -> PathBuf {
