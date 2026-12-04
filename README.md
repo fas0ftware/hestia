@@ -1,6 +1,6 @@
 # Hestia
 
-![Version](https://img.shields.io/badge/version-0.3.0-blue)
+![Version](https://img.shields.io/badge/version-0.4.0-blue)
 ![Rust](https://img.shields.io/badge/rust-1.82%2B-orange)
 ![Root](https://img.shields.io/badge/root-not%20needed-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -76,6 +76,19 @@ does not make the overall status worse. Every limit can be changed in the
 environment: `HESTIA_DISK_WARN`, `HESTIA_DISK_BAD`, `HESTIA_TEMP_WARN`,
 `HESTIA_TEMP_BAD`, `HESTIA_WEAR_WARN`, `HESTIA_WEAR_BAD`, `HESTIA_MEM_WARN`,
 `HESTIA_MEM_BAD`, `HESTIA_LOAD_WARN`.
+
+**Mounts** (optional): list the mount points that must always be there, such as
+an external data drive your projects or backups live on:
+
+```sh
+# ~/.config/hestia/env
+HESTIA_MOUNTS=/run/media/me/Data:/mnt/backup
+```
+
+A listed point that is not mounted is `bad`; one mounted read-only is `warn`.
+A drive that was unplugged without unmounting can come back "dirty" and refuse
+to mount, and everything that runs from it stops without a word: this check
+turns that into an alert the next time the timer runs.
 
 ## Install
 
