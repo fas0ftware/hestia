@@ -21,6 +21,8 @@ pub fn checks() -> Vec<Check> {
           &["/: +1.8 GiB/day, full in about 23 days", "/boot/efi: steady", "/media/data: +240.0 MiB/day, full in about 1795 days"]),
         c("temperatures", "Temperatures", Status::Ok, "hottest: k10temp Tctl at 61 °C",
           &["acpitz temp1: 52 °C (critical 105 °C)", "nvme Composite: 43 °C (critical 85 °C)", "k10temp Tctl: 61 °C", "amdgpu edge: 49 °C"]),
+        c("cooling", "Cooling", Status::Ok, "2 fan(s), fastest 2380 RPM",
+          &["hp fan1: 2380 RPM", "hp fan2: 2210 RPM"]),
         c("battery", "Battery", Status::Warn, "BAT0 is 34% worn: it holds 66% of what it did when new; plan a replacement",
           &["holds 66% of its design capacity", "charge 80% (Discharging)", "612 charge cycles",
             "61 days ago it held 71%, now 66% (-5.0 points)"]),

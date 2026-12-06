@@ -307,3 +307,37 @@ fn slow_growth_is_ok_and_steady_disks_say_so() {
     let flat: Vec<Sample> = (0..10).map(|i| mk(i, 80 * gib)).collect();
     assert_eq!(history::disk_trend(&flat, flat[9].t).summary, "disks steady over the last 9 days");
 }
+
+#[test]
+fn cooling_fans_and_throttling() {
+    let d = machine();
+    let r = d.path();
+    let lim = Limits::default();
+    assert!(checks::cooling(&sys(r), &lim).is_none(), "no fans, no counters: no check");
+
+    put(r, "sys/class/hwmon/hwmon5/name", "hp\n");
+    put(r, "sys/class/hwmon/hwmon5/fan1_input", "0\n");
+    put(r, "sys/class/hwmon/hwmon5/fan2_input", "0\n");
+    put(r, "sys/class/hwmon/hwmon5/fan2_label", "GPU\x1b[2J\n");
+    let c = checks::cooling(&sys(r), &lim).unwrap();
+    assert_eq!((c.status, c.summary.as_str()), (Status::Ok, "fans stopped (cool, so that is normal)"));
+    assert_eq!(c.details, ["hp fan1: 0 RPM", "hp GPU?[2J: 0 RPM"]);
+
+    put(r, "sys/class/hwmon/hwmon3/temp1_input", "88000\n"); // above the 85 °C warning
+    let c = checks::cooling(&sys(r), &lim).unwrap();
+    assert_eq!((c.status, c.summary.as_str()), (Status::Warn, "all fans are stopped at 88 °C"));
+
+    put(r, "sys/class/hwmon/hwmon5/fan1_input", "3100\n");
+    put(r, "sys/class/hwmon/hwmon5/fan2_input", "999999\n"); // nonsense: skipped
+    let c = checks::cooling(&sys(r), &lim).unwrap();
+    assert_eq!((c.status, c.summary.as_str()), (Status::Ok, "1 fan(s), fastest 3100 RPM"));
+
+    for cpu in ["cpu0", "cpu1"] {
+        put(r, &format!("sys/devices/system/cpu/{cpu}/thermal_throttle/core_throttle_count"), "3\n");
+        put(r, &format!("sys/devices/system/cpu/{cpu}/thermal_throttle/package_throttle_count"), "5\n");
+    }
+    let c = checks::cooling(&sys(r), &lim).unwrap();
+    assert_eq!(c.summary, "1 fan(s), fastest 3100 RPM, CPU slowed down for heat 11 times since boot");
+    assert!(c.details.contains(&"throttled since boot: 6 times (cores), 5 (package)".to_string()));
+    assert!(checks::all(&sys(r), &lim).iter().any(|c| c.id == "cooling"));
+}

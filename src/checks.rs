@@ -328,6 +328,79 @@ pub fn temperatures(sys: &Sys, lim: &Limits) -> Check {
     Check::new("temperatures", "Temperatures", worst, summary).with(details)
 }
 
+/// The hottest sensible reading of any sensor, in °C.
+fn hottest_temp(sys: &Sys) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for hw in sorted_dir(&sys.path("/sys/class/hwmon")) {
+        for i in 1..=16 {
+            let Some(t) = sys.num(hw.join(format!("temp{i}_input"))).map(|m| m / 1000.0) else { continue };
+            if (-40.0..=150.0).contains(&t) {
+                best = Some(best.map_or(t, |b: f64| b.max(t)));
+            }
+        }
+    }
+    best
+}
+
+/// Fans and CPU throttling. None when the machine reports neither (many laptops hide their fans).
+///
+/// A fan at 0 RPM is normal while the machine is cool (fans stop at idle); at 0 RPM while a
+/// sensor is above the warning temperature it is probably stuck. Throttling counters exist on
+/// Intel CPUs only: how often the CPU slowed itself down because it was too hot, since boot.
+pub fn cooling(sys: &Sys, lim: &Limits) -> Option<Check> {
+    let (mut fans, mut details) = (vec![], vec![]);
+    for hw in sorted_dir(&sys.path("/sys/class/hwmon")) {
+        let chip = sys.read(hw.join("name")).map(|n| clean(&n, 24)).unwrap_or_else(|| "?".into());
+        for i in 1..=8 {
+            let Some(rpm) = sys.num(hw.join(format!("fan{i}_input"))) else { continue };
+            if !(0.0..=30_000.0).contains(&rpm) {
+                continue;
+            }
+            let label = sys.read(hw.join(format!("fan{i}_label"))).map(|l| clean(&l, 24)).unwrap_or_else(|| format!("fan{i}"));
+            details.push(format!("{chip} {label}: {rpm:.0} RPM"));
+            fans.push(rpm);
+        }
+    }
+    let (mut core, mut package, mut cpus) = (0u64, 0u64, 0);
+    for cpu in sorted_dir(&sys.path("/sys/devices/system/cpu")) {
+        let t = cpu.join("thermal_throttle");
+        let c = sys.num(t.join("core_throttle_count"));
+        let p = sys.num(t.join("package_throttle_count"));
+        if c.is_some() || p.is_some() {
+            cpus += 1;
+            core += c.unwrap_or(0.0) as u64;
+            package = package.max(p.unwrap_or(0.0) as u64); // the same package counter on every CPU
+        }
+    }
+    if fans.is_empty() && cpus == 0 {
+        return None;
+    }
+    let hot = hottest_temp(sys).filter(|t| *t >= lim.temp_warn);
+    let stopped = fans.iter().filter(|r| **r == 0.0).count();
+    let mut status = Status::Ok;
+    let mut parts = vec![];
+    if !fans.is_empty() {
+        let fastest = fans.iter().cloned().fold(0.0, f64::max);
+        parts.push(match (stopped == fans.len(), hot) {
+            (true, Some(t)) => {
+                status = Status::Warn;
+                format!("{} stopped at {t:.0} °C", if fans.len() == 1 { "the fan is" } else { "all fans are" })
+            }
+            (true, None) => format!("{} (cool, so that is normal)", if fans.len() == 1 { "fan stopped" } else { "fans stopped" }),
+            _ => format!("{} fan(s), fastest {fastest:.0} RPM", fans.len()),
+        });
+    }
+    if cpus > 0 {
+        details.push(format!("throttled since boot: {core} times (cores), {package} (package)"));
+        if core + package > 0 {
+            parts.push(format!("CPU slowed down for heat {} times since boot", core + package));
+        } else {
+            parts.push("no heat throttling".into());
+        }
+    }
+    Some(Check::new("cooling", "Cooling", status, parts.join(", ")).with(details))
+}
+
 /// How much of its design capacity the laptop's own battery still holds, in percent.
 pub fn battery_health(sys: &Sys) -> Option<f64> {
     for ps in sorted_dir(&sys.path("/sys/class/power_supply")) {
@@ -507,6 +580,7 @@ pub fn all(sys: &Sys, lim: &Limits) -> Vec<Check> {
     let mut out = vec![disks(sys, lim)];
     out.extend(expected_mounts(sys, lim));
     out.extend([disk_errors(sys), temperatures(sys, lim)]);
+    out.extend(cooling(sys, lim));
     out.extend(battery(sys, lim));
     out.extend([memory(sys, lim), load(sys, lim), failed_units(sys), reboot(sys)]);
     out
