@@ -12,6 +12,7 @@ const PAGE: &str = include_str!("../assets/index.html");
 const JS: &str = include_str!("../assets/app.js");
 const CSS: &str = include_str!("../assets/style.css");
 const ICON: &str = include_str!("../assets/hestia.svg");
+const THEME_JS: &str = include_str!("../assets/theme.js");
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; \
                    frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
@@ -39,6 +40,7 @@ pub fn route(method: &str, path: &str, host: &str, report_json: impl Fn() -> Str
         "/static/app.js" => resp(200, "text/javascript; charset=utf-8", JS),
         "/static/style.css" => resp(200, "text/css; charset=utf-8", CSS),
         "/static/hestia.svg" => resp(200, "image/svg+xml", ICON),
+        "/static/theme.js" => resp(200, "text/javascript; charset=utf-8", THEME_JS),
         "/api/report" => resp(200, "application/json", report_json()),
         _ => resp(404, "text/plain", "not found"),
     }
