@@ -1,6 +1,6 @@
 # Hestia
 
-![Version](https://img.shields.io/badge/version-0.5.0-blue)
+![Version](https://img.shields.io/badge/version-0.6.0-blue)
 ![Rust](https://img.shields.io/badge/rust-1.82%2B-orange)
 ![Root](https://img.shields.io/badge/root-not%20needed-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -56,7 +56,7 @@ WARN     Restart            a restart is pending to finish updates (2 package(s)
 | Check | Warn | Bad | Read from |
 |---|---|---|---|
 | Disk space | 85% of space *or* inodes | 95% | `/proc/mounts` + `statvfs`; real filesystems only (no snaps, tmpfs, loop devices; a bind mount counts once) |
-| Disk errors | any I/O error since boot | | `/sys/block/*/device/ioerr_cnt` |
+| Disk errors | I/O errors after this boot's first check, or 10+ in all | | `/sys/block/*/device/ioerr_cnt` |
 | Disk trend | a disk full within 30 days at the rate of the last two weeks | within 7 days | Hestia's own history (below) |
 | Temperatures | the sensor's own `max`, at most 85 °C | its `crit`, at most 95 °C | `/sys/class/hwmon`; unconnected sensors (−273 °C) are skipped |
 | Cooling | every fan at 0 RPM while a sensor is over the temperature warning (85 °C) | | `/sys/class/hwmon/*/fanN_input`; Intel's `thermal_throttle` counters (times the CPU slowed itself down for heat since boot) are shown too. A stopped fan on a cool machine is normal. Left out on machines that report no fans and no counters |
@@ -169,6 +169,7 @@ errors since boot.
 
 ## Changelog
 
+- **0.6.0** – *Disk errors* against this boot's first count. The kernel counter also counts commands a USB bridge refused (a SMART query when the disk is plugged in), so a USB disk could stay yellow for days over three harmless errors. Now the first check of a boot warns, the counts are remembered (`~/.local/state/hestia/disk-errors.json`, mode 600), and later checks warn only about errors that came after that, or when there are 10 or more. A replugged disk starts over.
 - **0.5.0** – *Cooling*: fan speeds, a warning for fans standing still while the machine is hot, and Intel heat-throttling counters.
 - **0.3.0** – History and trends: a sample an hour for 90 days; *Disk trend* (when the fastest-filling disk would be full, from the last two weeks) and the battery's change over a month or more. Rust 1.82.
 - **0.2.0** – `hestia web`: a read-only page on 127.0.0.1 (no new dependency: a small server on `std::net`, GET only, Host header checked against DNS rebinding, strict CSP, values inserted as text). Menu entry through FA Apps.
