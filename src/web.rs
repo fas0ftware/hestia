@@ -85,6 +85,7 @@ fn handle(stream: TcpStream, lim: &Limits, demo: bool) -> std::io::Result<()> {
             let sys = Sys::real();
             let mut found = checks::all(&sys, lim);
             crate::history::apply(&sys, &crate::cli::state_dir().join("history.jsonl"), report::now_secs(), &mut found);
+            crate::history::apply_disk_errors(&sys, &crate::cli::state_dir().join("disk-errors.json"), false, &mut found);
             found
         };
         let rep = Report::new(found, report::now_secs());

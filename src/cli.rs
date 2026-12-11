@@ -160,6 +160,7 @@ pub fn run(argv: &[String]) -> i32 {
         if args.root == "/" {
             // only this machine's own numbers go into its history (not a test tree from --root)
             crate::history::apply(&sys, &state_dir().join("history.jsonl"), report::now_secs(), &mut found);
+            crate::history::apply_disk_errors(&sys, &state_dir().join("disk-errors.json"), true, &mut found);
         }
         found
     };

@@ -147,3 +147,50 @@ pub fn apply(sys: &Sys, path: &Path, now: u64, checks: &mut Vec<Check>) {
     checks.insert(at, disk_trend(&samples, now));
     battery_note(checks, &samples, now);
 }
+
+/// The I/O error counts first seen in this boot, per disk (~/.local/state/hestia/disk-errors.json).
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ErrorBaseline {
+    pub boot: String,
+    pub counts: BTreeMap<String, u64>,
+}
+
+/// Judge "Disk errors" against this boot's first counts instead of the raw counter: a few errors
+/// from plugging a disk in then warn once, while errors that come later keep warning until the
+/// next boot. `save`: the timer's `hestia check` records the baseline; the web page only reads it.
+pub fn apply_disk_errors(sys: &Sys, path: &Path, save: bool, checks: &mut [Check]) {
+    let boot = checks::boot_id(sys);
+    if boot.is_empty() {
+        return;
+    }
+    let stored: ErrorBaseline =
+        fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let known = (stored.boot == boot).then_some(stored.counts);
+    if let Some(c) = checks.iter_mut().find(|c| c.id == "disk-errors") {
+        *c = checks::disk_errors_since(sys, known.as_ref());
+    }
+    if !save {
+        return;
+    }
+    let mut counts = known.clone().unwrap_or_default();
+    for (name, _, n) in checks::io_error_counts(sys) {
+        // a disk seen for the first time, or plugged in again (its counter started over)
+        if counts.get(&name).is_none_or(|b| n < *b) {
+            counts.insert(name, n);
+        }
+    }
+    if known.as_ref() == Some(&counts) {
+        return;
+    }
+    let text = serde_json::to_string(&ErrorBaseline { boot, counts }).unwrap_or_default();
+    if let Some(dir) = path.parent() {
+        let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    }
+    let tmp = path.with_extension("tmp");
+    let written = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|_| fs::rename(&tmp, path));
+    if let Err(e) = written {
+        eprintln!("hestia: cannot write {}: {e}", path.display());
+    }
+}

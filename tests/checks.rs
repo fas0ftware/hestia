@@ -341,3 +341,48 @@ fn cooling_fans_and_throttling() {
     assert!(c.details.contains(&"throttled since boot: 6 times (cores), 5 (package)".to_string()));
     assert!(checks::all(&sys(r), &lim).iter().any(|c| c.id == "cooling"));
 }
+
+#[test]
+fn disk_errors_against_this_boots_first_count() {
+    use hestia::history;
+    let d = machine();
+    let r = d.path();
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("disk-errors.json");
+    let run = |save: bool| {
+        let mut found = vec![checks::disk_errors(&sys(r))];
+        history::apply_disk_errors(&sys(r), &path, save, &mut found);
+        found.remove(0)
+    };
+    // no boot id: the raw counter, as before
+    assert_eq!(run(true).status, Status::Warn);
+    assert!(!path.exists());
+
+    put(r, "proc/sys/kernel/random/boot_id", "boot-1\n");
+    let first = run(true);
+    assert_eq!(first.status, Status::Warn, "the first check of a boot cannot tell when they happened");
+    let quiet = run(true);
+    assert_eq!(quiet.status, Status::Ok, "3 errors from plug-in time, none since");
+    assert_eq!(quiet.details, vec!["sda (JMS583?[31m): 3 error(s) before the first check of this boot, none since"]);
+
+    put(r, "sys/block/sda/device/ioerr_cnt", "0x5\n");
+    let new = run(true);
+    assert_eq!(new.status, Status::Warn);
+    assert_eq!(new.details, vec!["sda (JMS583?[31m): 2 new I/O error(s) since the first check of this boot (5 in all)"]);
+    assert_eq!(run(true).status, Status::Warn, "new errors keep warning until the next boot");
+    assert_eq!(run(false).status, Status::Warn, "the web page reads the same baseline");
+
+    put(r, "sys/block/sda/device/ioerr_cnt", "0x1\n"); // plugged in again: the counter started over
+    assert_eq!(run(true).status, Status::Ok);
+
+    put(r, "sys/block/sda/device/ioerr_cnt", "0x10\n");
+    put(r, "proc/sys/kernel/random/boot_id", "boot-2\n");
+    assert_eq!(run(true).status, Status::Warn);
+    assert_eq!(run(true).status, Status::Warn, "16 errors are always worth a look");
+
+    let stored: history::ErrorBaseline = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(stored.boot, "boot-2");
+    assert_eq!(stored.counts.get("sda"), Some(&16));
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+}

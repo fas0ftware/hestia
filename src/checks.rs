@@ -1,6 +1,7 @@
 //! The health checks. Every reader takes a root directory (normally "/") so the tests can
 //! build a fake /sys and /proc; nothing here needs root or changes the system.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -233,8 +234,13 @@ pub fn disks(sys: &Sys, lim: &Limits) -> Check {
     Check::new("disks", "Disk space", worst, summary).with(details)
 }
 
-pub fn disk_errors(sys: &Sys) -> Check {
-    let mut details = vec![];
+/// From this many I/O errors in one boot a disk is always worth a look, baseline or not.
+pub const DISK_ERRORS_ALWAYS: u64 = 10;
+
+/// I/O error counters per disk since boot: (name, " (model)", count). The counter also counts
+/// commands a USB bridge refused (a SMART query, say), so a few at plug-in time are common.
+pub fn io_error_counts(sys: &Sys) -> Vec<(String, String, u64)> {
+    let mut out = vec![];
     for dev in sorted_dir(&sys.path("/sys/block")) {
         let name = dev.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram") {
@@ -242,17 +248,47 @@ pub fn disk_errors(sys: &Sys) -> Check {
         }
         let Some(raw) = sys.read(dev.join("device/ioerr_cnt")) else { continue };
         let n = u64::from_str_radix(raw.trim_start_matches("0x"), 16).unwrap_or(0);
-        if n > 0 {
-            let model = sys.read(dev.join("device/model")).map(|m| format!(" ({})", clean(&m, 40))).unwrap_or_default();
-            details.push(format!("{}{model}: {n} I/O error(s) since boot", clean(&name, 20)));
+        let model = sys.read(dev.join("device/model")).map(|m| format!(" ({})", clean(&m, 40))).unwrap_or_default();
+        out.push((clean(&name, 20), model, n));
+    }
+    out
+}
+
+/// This boot's id ("" when unknown): error counters start again at every boot.
+pub fn boot_id(sys: &Sys) -> String {
+    sys.read(sys.path("/proc/sys/kernel/random/boot_id")).map(|b| clean(b.trim(), 40)).unwrap_or_default()
+}
+
+pub fn disk_errors(sys: &Sys) -> Check {
+    disk_errors_since(sys, None)
+}
+
+/// `baseline`: the counts first seen in this boot (see history::apply_disk_errors). Errors up to
+/// it are old news unless there are many; errors beyond it are new. None: every error counts.
+pub fn disk_errors_since(sys: &Sys, baseline: Option<&BTreeMap<String, u64>>) -> Check {
+    let (mut warn, mut quiet) = (vec![], vec![]);
+    for (name, model, n) in io_error_counts(sys) {
+        if n == 0 {
+            continue;
+        }
+        match baseline.and_then(|b| b.get(&name).copied()) {
+            Some(b) if n <= b && n < DISK_ERRORS_ALWAYS => {
+                quiet.push(format!("{name}{model}: {n} error(s) before the first check of this boot, none since"))
+            }
+            Some(b) if n > b => warn.push(format!("{name}{model}: {} new I/O error(s) since the first check of this boot ({n} in all)", n - b)),
+            _ => warn.push(format!("{name}{model}: {n} I/O error(s) since boot")),
         }
     }
-    if details.is_empty() {
-        Check::new("disk-errors", "Disk errors", Status::Ok, "no I/O errors reported since boot")
-    } else {
+    if !warn.is_empty() {
         Check::new("disk-errors", "Disk errors", Status::Warn,
-                   format!("{} disk(s) reported I/O errors since boot: check the cable, then the disk's health (smartctl -a)", details.len()))
-            .with(details)
+                   format!("{} disk(s) reported I/O errors since boot: check the cable, then the disk's health (smartctl -a)", warn.len()))
+            .with(warn)
+    } else if !quiet.is_empty() {
+        Check::new("disk-errors", "Disk errors", Status::Ok,
+                   "no new I/O errors (a few when a USB disk is plugged in are usually a refused query)")
+            .with(quiet)
+    } else {
+        Check::new("disk-errors", "Disk errors", Status::Ok, "no I/O errors reported since boot")
     }
 }
 
