@@ -3,8 +3,12 @@
 use crate::checks::{Check, Status};
 
 pub fn valid_url(url: &str) -> bool {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
-    matches!(rest, Some(r) if !r.is_empty() && !r.starts_with('/')) && url.len() <= 300 && !url.contains(char::is_whitespace)
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
+    matches!(rest, Some(r) if !r.is_empty() && !r.starts_with('/'))
+        && url.len() <= 300
+        && !url.contains(char::is_whitespace)
 }
 
 pub type Post = Box<dyn Fn(&str, &[(String, String)], &str) -> Result<(), String>>;
@@ -24,9 +28,21 @@ pub fn send(url: &str, host: &str, changes: &[(Check, Status)], post: &Post) -> 
     let mut sent = 0;
     for (c, before) in changes {
         let (title, priority, tags) = match c.status {
-            Status::Ok => (format!("Hestia: {} recovered on {host}", c.title), "low", "house,white_check_mark"),
-            Status::Bad => (format!("Hestia: {} on {host}", c.title), "high", "house,rotating_light"),
-            _ => (format!("Hestia: {} on {host}", c.title), "default", "house,warning"),
+            Status::Ok => (
+                format!("Hestia: {} recovered on {host}", c.title),
+                "low",
+                "house,white_check_mark",
+            ),
+            Status::Bad => (
+                format!("Hestia: {} on {host}", c.title),
+                "high",
+                "house,rotating_light",
+            ),
+            _ => (
+                format!("Hestia: {} on {host}", c.title),
+                "default",
+                "house,warning",
+            ),
         };
         let mut body = c.summary.clone();
         if c.status != Status::Ok {
@@ -37,7 +53,10 @@ pub fn send(url: &str, host: &str, changes: &[(Check, Status)], post: &Post) -> 
             body = format!("{} (was {})", c.summary, before.as_str());
         }
         // Header values must be latin-1; everything here is already ASCII, but be strict.
-        let title: String = title.chars().filter(|ch| (' '..='~').contains(ch)).collect();
+        let title: String = title
+            .chars()
+            .filter(|ch| (' '..='~').contains(ch))
+            .collect();
         let headers = vec![
             ("Title".to_string(), title),
             ("Priority".to_string(), priority.to_string()),

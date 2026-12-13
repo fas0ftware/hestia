@@ -37,19 +37,32 @@ pub struct Args {
 }
 
 pub fn parse(argv: &[String], tty: bool) -> Result<Args, String> {
-    let mut a = Args { cmd: "check".into(), color: tty, root: "/".into(), port: 8092, ..Default::default() };
+    let mut a = Args {
+        cmd: "check".into(),
+        color: tty,
+        root: "/".into(),
+        port: 8092,
+        ..Default::default()
+    };
     let mut it = argv.iter().peekable();
     while let Some(x) = it.next() {
         match x.as_str() {
             "check" | "demo" | "web" => a.cmd = x.clone(),
-            "--port" => a.port = it.next().and_then(|p| p.parse().ok()).ok_or("--port needs a number")?,
+            "--port" => {
+                a.port = it
+                    .next()
+                    .and_then(|p| p.parse().ok())
+                    .ok_or("--port needs a number")?
+            }
             "--json" => a.json = true,
             "-q" | "--quiet" => a.quiet = true,
             "--no-color" => a.color = false,
             "--demo" => a.demo = true,
             "--save" => {
                 a.save = Some(match it.peek() {
-                    Some(p) if !p.starts_with('-') && *p != "check" && *p != "demo" => it.next().cloned().unwrap_or_default(),
+                    Some(p) if !p.starts_with('-') && *p != "check" && *p != "demo" => {
+                        it.next().cloned().unwrap_or_default()
+                    }
                     _ => String::new(),
                 })
             }
@@ -65,7 +78,11 @@ pub fn parse(argv: &[String], tty: bool) -> Result<Args, String> {
 
 fn env_num(name: &str, default: f64) -> Result<f64, String> {
     match std::env::var(name) {
-        Ok(v) if !v.trim().is_empty() => v.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)
+        Ok(v) if !v.trim().is_empty() => v
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && *n >= 0.0)
             .ok_or(format!("{name} must be a number")),
         _ => Ok(default),
     }
@@ -89,7 +106,12 @@ pub fn limits_from_env() -> Result<Limits, String> {
 
 /// HESTIA_MOUNTS: absolute mount points separated by ':' (like PATH).
 pub fn mounts_from(v: &str) -> Result<Vec<String>, String> {
-    let list: Vec<String> = v.split(':').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect();
+    let list: Vec<String> = v
+        .split(':')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect();
     if list.iter().any(|p| !p.starts_with('/') || p.len() > 200) {
         return Err("HESTIA_MOUNTS must be absolute paths separated by ':'".into());
     }
@@ -106,7 +128,9 @@ pub fn state_dir() -> PathBuf {
 }
 
 fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| checks::clean(h.trim(), 40)).unwrap_or_default()
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|h| checks::clean(h.trim(), 40))
+        .unwrap_or_default()
 }
 
 pub fn run(argv: &[String]) -> i32 {
@@ -159,15 +183,28 @@ pub fn run(argv: &[String]) -> i32 {
         let mut found = checks::all(&sys, &lim);
         if args.root == "/" {
             // only this machine's own numbers go into its history (not a test tree from --root)
-            crate::history::apply(&sys, &state_dir().join("history.jsonl"), report::now_secs(), &mut found);
-            crate::history::apply_disk_errors(&sys, &state_dir().join("disk-errors.json"), true, &mut found);
+            crate::history::apply(
+                &sys,
+                &state_dir().join("history.jsonl"),
+                report::now_secs(),
+                &mut found,
+            );
+            crate::history::apply_disk_errors(
+                &sys,
+                &state_dir().join("disk-errors.json"),
+                true,
+                &mut found,
+            );
         }
         found
     };
     let rep = Report::new(checks, report::now_secs());
     if !args.quiet {
         if args.json {
-            println!("{}", serde_json::to_string_pretty(&rep.json()).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rep.json()).unwrap_or_default()
+            );
         } else {
             print!("{}", rep.text(args.color));
         }
@@ -176,13 +213,24 @@ pub fn run(argv: &[String]) -> i32 {
         return 0;
     }
     if let Some(p) = &args.save {
-        let path = if p.is_empty() { state_dir().join("status.json") } else { PathBuf::from(p) };
+        let path = if p.is_empty() {
+            state_dir().join("status.json")
+        } else {
+            PathBuf::from(p)
+        };
         if let Err(e) = report::save(&path, &rep.json()) {
             eprintln!("hestia: cannot write {}: {e}", path.display());
             return 1;
         }
     }
-    let url = if args.ntfy.is_empty() { std::env::var("HESTIA_NTFY_URL").unwrap_or_default().trim().to_string() } else { args.ntfy.clone() };
+    let url = if args.ntfy.is_empty() {
+        std::env::var("HESTIA_NTFY_URL")
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    } else {
+        args.ntfy.clone()
+    };
     if !url.is_empty() {
         if !alerts::valid_url(&url) {
             eprintln!("hestia: the ntfy address must be an http(s) URL");

@@ -23,7 +23,11 @@ pub struct Response {
 }
 
 fn resp(status: u16, ctype: &'static str, body: impl Into<Vec<u8>>) -> Response {
-    Response { status, ctype, body: body.into() }
+    Response {
+        status,
+        ctype,
+        body: body.into(),
+    }
 }
 
 /// Route one request (method, path, Host header) - kept apart from the socket so it can be tested.
@@ -84,8 +88,18 @@ fn handle(stream: TcpStream, lim: &Limits, demo: bool) -> std::io::Result<()> {
         } else {
             let sys = Sys::real();
             let mut found = checks::all(&sys, lim);
-            crate::history::apply(&sys, &crate::cli::state_dir().join("history.jsonl"), report::now_secs(), &mut found);
-            crate::history::apply_disk_errors(&sys, &crate::cli::state_dir().join("disk-errors.json"), false, &mut found);
+            crate::history::apply(
+                &sys,
+                &crate::cli::state_dir().join("history.jsonl"),
+                report::now_secs(),
+                &mut found,
+            );
+            crate::history::apply_disk_errors(
+                &sys,
+                &crate::cli::state_dir().join("disk-errors.json"),
+                false,
+                &mut found,
+            );
             found
         };
         let rep = Report::new(found, report::now_secs());
@@ -108,7 +122,10 @@ fn handle(stream: TcpStream, lim: &Limits, demo: bool) -> std::io::Result<()> {
 
 pub fn serve(port: u16, lim: Limits, demo: bool) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
-    println!("Hestia on http://127.0.0.1:{}/", listener.local_addr()?.port());
+    println!(
+        "Hestia on http://127.0.0.1:{}/",
+        listener.local_addr()?.port()
+    );
     for stream in listener.incoming().flatten() {
         let _ = handle(stream, &lim, demo);
     }
