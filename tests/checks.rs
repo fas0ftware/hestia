@@ -419,6 +419,67 @@ fn web_routes_are_read_only_and_local() {
 }
 
 #[test]
+fn history_keeps_weekly_battery_readings_for_years() {
+    use hestia::history::{self, Sample};
+    use std::collections::BTreeMap;
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("history.jsonl");
+    let day = 86400u64;
+    let t0 = 1_790_000_000u64;
+    let s = |t: u64, bat: f64| Sample {
+        t,
+        disks: BTreeMap::from([("/".to_string(), (100, 50))]),
+        battery: Some(bat),
+    };
+    // a reading a day for 400 days, losing 0.02 points a day (7.3 a year)
+    for i in 0..400u64 {
+        history::record(&path, s(t0 + i * day, 99.0 - i as f64 * 0.02)).unwrap();
+    }
+    let all = history::load(&path);
+    let now = t0 + 399 * day;
+    let (long, recent): (Vec<&Sample>, Vec<&Sample>) =
+        all.iter().partition(|x| x.t + history::KEEP + day < now); // thinned once a day
+    assert!(recent.len() >= 90 && recent.iter().all(|x| !x.disks.is_empty()));
+    assert!(
+        long.iter().all(|x| x.disks.is_empty()),
+        "old ones drop the disks"
+    );
+    assert!(long
+        .windows(2)
+        .all(|w| w[1].t - w[0].t >= history::LONG_EVERY));
+    assert_eq!(long.first().unwrap().t, t0, "the very first reading stays");
+    assert!(
+        (43..=46).contains(&long.len()),
+        "{} weekly readings",
+        long.len()
+    );
+    // a rewrite happens once a day, not on every hourly run
+    use std::os::unix::fs::MetadataExt;
+    history::record(&path, s(now + 3600, 91.0)).unwrap();
+    let inode = fs::metadata(&path).unwrap().ino();
+    history::record(&path, s(now + 7200, 91.0)).unwrap();
+    assert_eq!(
+        fs::metadata(&path).unwrap().ino(),
+        inode,
+        "appended, not rewritten"
+    );
+
+    let mut checks = vec![Check::new("battery", "Battery", Status::Ok, "ok")];
+    history::battery_note(&mut checks, &history::load(&path), now, 30.0);
+    assert_eq!(checks[0].details.len(), 2, "{:?}", checks[0].details);
+    assert!(checks[0].details[0].starts_with("399 days ago it held 99%"));
+    // 91% now, 70% (30% worn) at 7.3 points a year: about 2.9 years
+    assert_eq!(
+        checks[0].details[1],
+        "about -7.3 points a year; 70% in about 2.9 years"
+    );
+
+    // after three years the oldest weekly readings go too
+    let far = history::thin(vec![s(t0, 99.0), s(t0 + 4 * 365 * day, 80.0)]);
+    assert_eq!(far.len(), 1);
+}
+
+#[test]
 fn history_trend_and_battery_note() {
     use hestia::history::{self, Sample};
     use std::collections::BTreeMap;
@@ -468,7 +529,7 @@ fn history_trend_and_battery_note() {
     );
     assert!(c.details.contains(&"/data: steady".to_string()));
     let mut checks = vec![Check::new("battery", "Battery", Status::Ok, "ok")];
-    history::battery_note(&mut checks, &all, now);
+    history::battery_note(&mut checks, &all, now, 30.0);
     assert_eq!(
         checks[0].details,
         vec!["39 days ago it held 98%, now 94% (-3.9 points)"]
@@ -491,9 +552,11 @@ fn history_trend_and_battery_note() {
     )
     .unwrap();
     assert_eq!(history::load(&path).len(), 1);
-    // samples older than 90 days are dropped when a new one comes much later
+    // past 90 days a sample keeps only its battery reading
     history::record(&path, s(t0 + 120 * day, 50 * gib, 300 * gib, 90.0)).unwrap();
-    assert_eq!(history::load(&path).len(), 1);
+    let kept = history::load(&path);
+    assert_eq!(kept.len(), 2);
+    assert!(kept[0].disks.is_empty() && kept[0].battery == Some(98.0));
 }
 
 #[test]

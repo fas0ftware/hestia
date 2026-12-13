@@ -16,6 +16,10 @@ use crate::checks::{self, human_bytes, Check, Status, Sys};
 
 pub const EVERY: u64 = 3600; // at most one sample an hour
 pub const KEEP: u64 = 90 * 86400;
+/// Past KEEP, one battery reading a week stays for three years (without the disks),
+/// so wear can be followed over months and years at a few kilobytes.
+pub const LONG_KEEP: u64 = 3 * 365 * 86400;
+pub const LONG_EVERY: u64 = 7 * 86400;
 pub const WINDOW: u64 = 14 * 86400; // the trend looks at the last two weeks
 pub const MIN_SPAN: u64 = 2 * 86400; // ... and needs at least two days of them
 const STEADY: f64 = 50.0 * 1024.0 * 1024.0; // under 50 MiB a day a disk counts as steady
@@ -66,12 +70,13 @@ pub fn record(path: &Path, s: Sample) -> std::io::Result<Vec<Sample>> {
             .mode(0o700)
             .create(dir)?;
     }
-    let old = all.first().is_some_and(|f| f.t + KEEP + 86400 < s.t);
+    let old = all.iter().any(|x| {
+        (!x.disks.is_empty() && x.t + KEEP + 86400 < s.t) || x.t + LONG_KEEP + 86400 < s.t
+    });
     all.push(s);
     if old {
-        // rewrite without the oldest samples (only once a day, not on every run)
-        let newest = all.last().map(|l| l.t).unwrap_or(0);
-        all.retain(|x| x.t + KEEP >= newest);
+        // rewrite with the old samples thinned out (only once a day, not on every run)
+        all = thin(std::mem::take(&mut all));
         let tmp = path.with_extension("tmp");
         let mut f = OpenOptions::new()
             .write(true)
@@ -97,6 +102,26 @@ pub fn record(path: &Path, s: Sample) -> std::io::Result<Vec<Sample>> {
         )?;
     }
     Ok(all)
+}
+
+/// The last 90 days as they are; before that one battery reading a week, for three years.
+pub fn thin(all: Vec<Sample>) -> Vec<Sample> {
+    let newest = all.last().map(|l| l.t).unwrap_or(0);
+    let mut last_long: Option<u64> = None;
+    let mut out = Vec::with_capacity(all.len());
+    for mut x in all {
+        if x.t + KEEP >= newest {
+            out.push(x);
+        } else if x.t + LONG_KEEP >= newest
+            && x.battery.is_some()
+            && last_long.is_none_or(|l| x.t >= l + LONG_EVERY)
+        {
+            last_long = Some(x.t);
+            x.disks.clear();
+            out.push(x);
+        }
+    }
+    out
 }
 
 /// Least-squares slope of (t, y) in y per second.
@@ -189,7 +214,8 @@ pub fn disk_trend(samples: &[Sample], now: u64) -> Check {
 }
 
 /// Add "was 98% on 2026-09-25" to the battery check when the history goes back a month or more.
-pub fn battery_note(checks: &mut [Check], samples: &[Sample], now: u64) {
+/// From half a year on, also the pace per year and when it would reach `warn_wear`% worn.
+pub fn battery_note(checks: &mut [Check], samples: &[Sample], now: u64, warn_wear: f64) {
     let Some(old) = samples
         .iter()
         .find(|s| s.battery.is_some() && s.t + 30 * 86400 <= now)
@@ -206,11 +232,36 @@ pub fn battery_note(checks: &mut [Check], samples: &[Sample], now: u64) {
             "{days} days ago it held {then:.0}%, now {now_h:.0}% ({:+.1} points)",
             now_h - then
         ));
+        // From half a year on, the pace from all readings (a line through them, so one
+        // odd reading does not swing it), and when it would reach the warning level.
+        if days >= 180 {
+            let points: Vec<(f64, f64)> = samples
+                .iter()
+                .filter_map(|s| s.battery.map(|b| (s.t as f64, b)))
+                .collect();
+            if let Some(per_sec) = slope(&points) {
+                let per_year = per_sec * 365.0 * 86400.0;
+                let mut line = format!("about {per_year:+.1} points a year");
+                let warn_at = 100.0 - warn_wear;
+                if per_year < -0.05 && now_h > warn_at {
+                    let years = (now_h - warn_at) / -per_year;
+                    if years < 1.0 {
+                        line += &format!(
+                            "; {warn_at:.0}% in about {:.0} months",
+                            (years * 12.0).max(1.0)
+                        );
+                    } else {
+                        line += &format!("; {warn_at:.0}% in about {years:.1} years");
+                    }
+                }
+                c.details.push(line);
+            }
+        }
     }
 }
 
 /// Record a sample of this machine and add the trend checks (after "Disk errors").
-pub fn apply(sys: &Sys, path: &Path, now: u64, checks: &mut Vec<Check>) {
+pub fn apply(sys: &Sys, path: &Path, now: u64, wear_warn: f64, checks: &mut Vec<Check>) {
     let samples = record(path, sample(sys, now)).unwrap_or_else(|_| load(path));
     let at = checks
         .iter()
@@ -218,7 +269,7 @@ pub fn apply(sys: &Sys, path: &Path, now: u64, checks: &mut Vec<Check>) {
         .map(|i| i + 1)
         .unwrap_or(checks.len());
     checks.insert(at, disk_trend(&samples, now));
-    battery_note(checks, &samples, now);
+    battery_note(checks, &samples, now, wear_warn);
 }
 
 /// The I/O error counts first seen in this boot, per disk (~/.local/state/hestia/disk-errors.json).

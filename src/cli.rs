@@ -187,6 +187,7 @@ pub fn run(argv: &[String]) -> i32 {
                 &sys,
                 &state_dir().join("history.jsonl"),
                 report::now_secs(),
+                lim.wear_warn,
                 &mut found,
             );
             crate::history::apply_disk_errors(

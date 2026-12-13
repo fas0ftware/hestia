@@ -92,6 +92,7 @@ fn handle(stream: TcpStream, lim: &Limits, demo: bool) -> std::io::Result<()> {
                 &sys,
                 &crate::cli::state_dir().join("history.jsonl"),
                 report::now_secs(),
+                lim.wear_warn,
                 &mut found,
             );
             crate::history::apply_disk_errors(
