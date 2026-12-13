@@ -1,6 +1,6 @@
 # Hestia
 
-![Version](https://img.shields.io/badge/version-0.6.0-blue)
+![Version](https://img.shields.io/badge/version-0.7.0-blue)
 ![Rust](https://img.shields.io/badge/rust-1.82%2B-orange)
 ![Root](https://img.shields.io/badge/root-not%20needed-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -69,11 +69,15 @@ WARN     Restart            a restart is pending to finish updates (2 package(s)
 
 ### History
 
-Every run adds a sample to `~/.local/state/hestia/history.jsonl` (at most one an hour, kept 90
-days, `0600`): each disk's size and free space, and the battery's health. From two days on,
+Every run adds a sample to `~/.local/state/hestia/history.jsonl` (at most one an hour, `0600`):
+each disk's size and free space, and the battery's health. Samples stay whole for 90 days;
+after that one battery reading a week is kept for three years, without the disks (a few
+kilobytes). From two days on,
 **Disk trend** fits a line through the last two weeks and says when the fastest-filling disk
 would be full ("/ fills in about 23 days, +1.8 GiB/day"); under 50 MiB a day a disk counts as
-steady. After a month, the battery check adds how much it held then and now.
+steady. After a month, the battery check adds how much it held then and now; after half a
+year also the pace from all readings and when it would reach the warning level ("about -7.3
+points a year; 70% in about 2.9 years").
 
 A check that cannot be read (no sensors in a VM, no systemd) is `unknown` and
 does not make the overall status worse. Every limit can be changed in the
@@ -164,11 +168,12 @@ errors since boot.
 ## Roadmap
 
 - SMART health of disks (needs root or a `smartctl` drop-in: optional).
-- Battery health history, to see wear over months.
+- ~~Battery health history, to see wear over months.~~ Done in 0.7.
 - ~~Fan speeds and CPU throttling.~~ Done in 0.5 (*Cooling*).
 
 ## Changelog
 
+- **0.7.0** – Battery wear over years: past 90 days the history keeps one battery reading a week for three years instead of dropping it, and from half a year on the battery check adds the pace per year and when the battery would reach the warning level.
 - **0.6.0** – *Disk errors* against this boot's first count. The kernel counter also counts commands a USB bridge refused (a SMART query when the disk is plugged in), so a USB disk could stay yellow for days over three harmless errors. Now the first check of a boot warns, the counts are remembered (`~/.local/state/hestia/disk-errors.json`, mode 600), and later checks warn only about errors that came after that, or when there are 10 or more. A replugged disk starts over.
 - **0.5.0** – *Cooling*: fan speeds, a warning for fans standing still while the machine is hot, and Intel heat-throttling counters.
 - **0.3.0** – History and trends: a sample an hour for 90 days; *Disk trend* (when the fastest-filling disk would be full, from the last two weeks) and the battery's change over a month or more. Rust 1.82.
