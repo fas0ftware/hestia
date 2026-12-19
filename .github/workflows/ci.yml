@@ -31,3 +31,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo install cargo-audit --locked
       - run: cargo audit
+      - name: Shell scripts (shellcheck)
+        run: shellcheck -S warning contrib/install.sh
