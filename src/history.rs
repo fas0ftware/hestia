@@ -139,7 +139,7 @@ fn slope(points: &[(f64, f64)]) -> Option<f64> {
         num += (x - mx) * (y - my);
         den += (x - mx) * (x - mx);
     }
-    (den > 0.0).then(|| num / den)
+    (den > 0.0).then_some(num / den)
 }
 
 /// "Disk trend": how fast each disk fills, and when the fastest would be full.
