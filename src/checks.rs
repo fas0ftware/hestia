@@ -385,6 +385,20 @@ pub fn disk_errors_since(sys: &Sys, baseline: Option<&BTreeMap<String, u64>>) ->
     }
 }
 
+/// Is this mounted NTFS volume marked dirty for real? ntfs3 writes it to /proc/fs/ntfs3/DEV/volinfo:
+/// line 6 is the volume's real state, line 7 the flag that is always set while mounted read-write.
+/// A dirty volume works now, but ntfs3 refuses to mount it again after the next unmount or restart.
+fn ntfs_dirty(sys: &Sys, dev: &str) -> bool {
+    let Some(name) = dev.strip_prefix("/dev/") else {
+        return false;
+    };
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return false;
+    }
+    sys.read(sys.path(&format!("/proc/fs/ntfs3/{name}/volinfo")))
+        .is_some_and(|t| t.starts_with("ntfs") && t.lines().nth(5).map(str::trim) == Some("dirty"))
+}
+
 /// Mount points the user listed (HESTIA_MOUNTS) must be mounted, and writable.
 /// A drive that was not unplugged safely can come back "dirty" and stay unmounted:
 /// everything that lives on it stops quietly, so this is Bad, not Warn. None: nothing listed.
@@ -400,11 +414,17 @@ pub fn expected_mounts(sys: &Sys, lim: &Limits) -> Option<Check> {
             "cannot read /proc/mounts",
         ));
     };
-    let mounted: Vec<(String, bool)> = text
+    let mounted: Vec<(String, bool, bool)> = text
         .lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            (f.len() >= 4).then(|| (octal_unescape(f[1]), f[3].split(',').any(|o| o == "ro")))
+            (f.len() >= 4).then(|| {
+                (
+                    octal_unescape(f[1]),
+                    f[3].split(',').any(|o| o == "ro"),
+                    f[2] == "ntfs3" && ntfs_dirty(sys, f[0]),
+                )
+            })
         })
         .collect();
     let (mut worst, mut details) = (Status::Ok, vec![]);
@@ -416,9 +436,10 @@ pub fn expected_mounts(sys: &Sys, lim: &Limits) -> Option<Check> {
         };
         let name = clean(want, 80);
         // the last line wins: a later mount over the same point hides the earlier one
-        let (st, text) = match mounted.iter().rev().find(|(m, _)| m == want) {
+        let (st, text) = match mounted.iter().rev().find(|(m, _, _)| m == want) {
             None => (Status::Bad, format!("{name}: not mounted")),
-            Some((_, true)) => (Status::Warn, format!("{name}: mounted read-only")),
+            Some((_, true, _)) => (Status::Warn, format!("{name}: mounted read-only")),
+            Some((_, _, true)) => (Status::Warn, format!("{name}: mounted, but marked dirty")),
             Some(_) => (Status::Ok, format!("{name}: mounted")),
         };
         worst = worst.max(st);
@@ -432,10 +453,12 @@ pub fn expected_mounts(sys: &Sys, lim: &Limits) -> Option<Check> {
                 .filter(|d| !d.ends_with(": mounted"))
                 .map(|d| d.as_str())
                 .collect();
-            format!(
-                "{}: if a drive will not mount, it may need a filesystem check",
-                bad.join("; ")
-            )
+            let advice = if bad.iter().all(|d| d.ends_with("marked dirty")) {
+                "it will probably not mount after the next restart; repair it before that (chkdsk /f on Windows)"
+            } else {
+                "if a drive will not mount, it may need a filesystem check"
+            };
+            format!("{}: {advice}", bad.join("; "))
         }
     };
     Some(Check::new("mounts", "Mounts", worst, summary).with(details))

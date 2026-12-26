@@ -168,6 +168,44 @@ fn expected_mounts_missing_read_only_and_present() {
 }
 
 #[test]
+fn a_dirty_ntfs_volume_warns_before_the_next_restart() {
+    let d = machine();
+    let r = d.path();
+    let lim = Limits {
+        mounts: vec!["/run/media/me/Z".into()],
+        ..Limits::default()
+    };
+    let check = |mounts: &str, volinfo: Option<&str>| {
+        put(r, "proc/mounts", mounts);
+        let _ = fs::remove_dir_all(r.join("proc/fs/ntfs3"));
+        if let Some(v) = volinfo {
+            put(r, "proc/fs/ntfs3/sda1/volinfo", v);
+        }
+        checks::expected_mounts(&sys(r), &lim).unwrap()
+    };
+    let ntfs = "/dev/sda1 /run/media/me/Z ntfs3 rw,nosuid 0 0\n";
+    let head = "ntfs3.1\n4096\n1000\n64\n60\n";
+    let c = check(ntfs, Some(&format!("{head}dirty\ndirty\n")));
+    assert_eq!(c.status, Status::Warn);
+    assert_eq!(
+        c.details,
+        vec!["/run/media/me/Z: mounted, but marked dirty"]
+    );
+    assert!(c.summary.contains("next restart"), "{}", c.summary);
+    // the last line alone is normal: the flag is set while a volume is mounted read-write
+    let c = check(ntfs, Some(&format!("{head}clean\ndirty\n")));
+    assert_eq!(c.status, Status::Ok);
+    // no file, a short file, another filesystem, a strange device name: no claim
+    assert_eq!(check(ntfs, None).status, Status::Ok);
+    assert_eq!(check(ntfs, Some("ntfs3.1\ndirty\n")).status, Status::Ok);
+    let dirty = format!("{head}dirty\ndirty\n");
+    let ext4 = "/dev/sda1 /run/media/me/Z ext4 rw 0 0\n";
+    assert_eq!(check(ext4, Some(&dirty)).status, Status::Ok);
+    let odd = "/dev/../sda1 /run/media/me/Z ntfs3 rw 0 0\n";
+    assert_eq!(check(odd, Some(&dirty)).status, Status::Ok);
+}
+
+#[test]
 fn mounts_from_env_value() {
     assert_eq!(cli::mounts_from("").unwrap(), Vec::<String>::new());
     assert_eq!(
