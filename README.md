@@ -1,6 +1,6 @@
 # Hestia
 
-![Version](https://img.shields.io/badge/version-0.7.0-blue)
+![Version](https://img.shields.io/badge/version-0.8.0-blue)
 ![Rust](https://img.shields.io/badge/rust-1.82%2B-orange)
 ![Root](https://img.shields.io/badge/root-not%20needed-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -96,7 +96,9 @@ HESTIA_MOUNTS=/run/media/me/Data:/mnt/backup
 A listed point that is not mounted is `bad`; one mounted read-only is `warn`.
 A drive that was unplugged without unmounting can come back "dirty" and refuse
 to mount, and everything that runs from it stops without a word: this check
-turns that into an alert the next time the timer runs.
+turns that into an alert the next time the timer runs. An NTFS drive that is
+mounted but marked dirty is `warn` too: it works now, and will probably not
+mount after the next restart, so repair it before that.
 
 ## Install
 
@@ -173,6 +175,7 @@ errors since boot.
 
 ## Changelog
 
+- **0.8.0** – *Mounts* warns while there is still time: an NTFS drive that is mounted but marked dirty (read from `/proc/fs/ntfs3/*/volinfo`, no root) works now and is refused by the `ntfs3` driver at the next mount, so everything on it would be gone after a restart.
 - **0.7.0** – Battery wear over years: past 90 days the history keeps one battery reading a week for three years instead of dropping it, and from half a year on the battery check adds the pace per year and when the battery would reach the warning level.
 - **0.6.0** – *Disk errors* against this boot's first count. The kernel counter also counts commands a USB bridge refused (a SMART query when the disk is plugged in), so a USB disk could stay yellow for days over three harmless errors. Now the first check of a boot warns, the counts are remembered (`~/.local/state/hestia/disk-errors.json`, mode 600), and later checks warn only about errors that came after that, or when there are 10 or more. A replugged disk starts over.
 - **0.5.0** – *Cooling*: fan speeds, a warning for fans standing still while the machine is hot, and Intel heat-throttling counters.
